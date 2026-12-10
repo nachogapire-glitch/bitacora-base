@@ -386,6 +386,10 @@ body::before{background:#13203F}
 .recc .rsub{font-size:12px}
 .recc .btn{margin-top:6px;align-self:flex-start}
 @media (max-width:760px){.recgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.recc b{font-size:24px}}
+.zoomctl{position:absolute;top:22px;right:18px;display:flex;gap:6px;z-index:2}
+.zoomctl button{min-width:36px;height:36px;border-radius:8px;border:1px solid var(--line);background:color-mix(in srgb,var(--surface) 88%,transparent);font-size:20px;font-weight:700;line-height:1;cursor:pointer;color:var(--ink);padding:0 10px}
+.zoomctl button.zr{font-size:14px;font-weight:600;background:var(--ff);border-color:var(--ff);color:#fff}
+.zhint{font-size:12.5px;color:var(--muted);margin:4px 0 0}
 .mj-c{display:none}
 @media (max-width:760px){
   .mj-t{display:none}
@@ -805,7 +809,9 @@ function multiChart(el,cfg){
   let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
   for(const s of [...cfg.series,...(cfg.ground?[cfg.ground]:[]),...(cfg.walls||[])])for(let i=0;i<s.xs.length;i++){const x=s.xs[i],y=s.ys[i];if(!isFinite(y))continue;x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);}
   if(cfg.yMin!=null)y0=Math.min(y0,cfg.yMin);if(cfg.yMaxZero)y1=Math.max(y1,0);
-  const yt=niceTicks(y0,y1,5);y0=Math.min(y0,yt[0]);y1=Math.max(y1,yt[yt.length-1]);x0=Math.min(0,x0);
+  let yt=niceTicks(y0,y1,5);y0=Math.min(y0,yt[0]);y1=Math.max(y1,yt[yt.length-1]);x0=Math.min(0,x0);
+  const FULL={x0,x1,y0,y1};const Z=cfg.zoom?ZOOM[cfg.zoom]:null;
+  if(Z){x0=Z.x0;x1=Z.x1;y0=Z.y0;y1=Z.y1;yt=niceTicks(y0,y1,6).filter(v=>v>=y0-1e-9&&v<=y1+1e-9);}
   const xt=niceTicks(x0,x1,Math.max(3,Math.floor((W-60)/85)));
   const X=v=>m.l+(v-x0)/((x1-x0)||1)*(W-m.l-m.r),Y=v=>H-m.b-(v-y0)/((y1-y0)||1)*(H-m.t-m.b);const cid='cl'+(++clipN);
   let s=`<svg class="chart" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(cfg.label||'')}"><defs><clipPath id="${cid}"><rect x="${m.l}" y="${m.t-2}" width="${W-m.l-m.r}" height="${H-m.t-m.b+4}"/></clipPath></defs>`;
@@ -836,8 +842,43 @@ function multiChart(el,cfg){
       gs+=`<line x1="${xx}" y1="${ya}" x2="${xx}" y2="${yb}" stroke="var(--ink)" stroke-width="3" stroke-linecap="round"/><line x1="${xx-7}" x2="${xx+7}" y1="${ya}" y2="${ya}" stroke="${cfg.series[hi.k].color}" stroke-width="3"/><line x1="${xx-7}" x2="${xx+7}" y1="${yb}" y2="${yb}" stroke="${cfg.series[lo.k].color}" stroke-width="3"/><rect x="${lx}" y="${ly-15}" width="${tw}" height="24" rx="5" fill="var(--ink)"/><text x="${lx+8}" y="${ly+2}" style="fill:var(--surface);font-size:15px;font-weight:700;font-family:var(--f-display)">${lbl}</text>`;}}
       gg.innerHTML=gs;}
     cfg.onHover&&cfg.onHover(v,vals);};
-  svg.addEventListener('pointermove',ev=>{const r=svg.getBoundingClientRect();show(Math.max(x0,Math.min(x1,x0+(ev.clientX-r.left-m.l)/(W-m.l-m.r)*(x1-x0))));});
+  svg.addEventListener('pointermove',ev=>{if(el._pinch)return;const r=svg.getBoundingClientRect();show(Math.max(x0,Math.min(x1,x0+(ev.clientX-r.left-m.l)/(W-m.l-m.r)*(x1-x0))));});
   svg.addEventListener('pointerleave',()=>show(null));
+  if(cfg.zoom)zoomable(el,cfg,{x0,x1,y0,y1},FULL,m,W,H);
+}
+/* ---------- Zoom con dos dedos (gráfica de Paredes) ---------- */
+const ZOOM={};
+function zoomable(el,cfg,dom,full,m,W,H){
+  el._zc={cfg,dom,full,m,W,H};el.style.position='relative';
+  const zoomed=!!ZOOM[cfg.zoom];
+  const ctl=document.createElement('div');ctl.className='zoomctl';
+  ctl.innerHTML=`<button type="button" data-z="in" aria-label="Ampliar">+</button><button type="button" data-z="out" aria-label="Alejar">−</button>${zoomed?'<button type="button" data-z="reset" class="zr">Ver entera</button>':''}`;
+  el.appendChild(ctl);
+  const pw=W-m.l-m.r,ph=H-m.t-m.b;
+  const apply=d=>{const F=el._zc.full;const fw=F.x1-F.x0,fh=F.y1-F.y0;let w=d.x1-d.x0,h=d.y1-d.y0;
+    if(w>=fw*0.999&&h>=fh*0.999){delete ZOOM[cfg.zoom];}else{w=Math.max(15,Math.min(fw,w));h=Math.max(10,Math.min(fh,h));
+      let a=Math.max(F.x0,Math.min(F.x1-w,d.x0)),b=Math.max(F.y0,Math.min(F.y1-h,d.y0));ZOOM[cfg.zoom]={x0:a,x1:a+w,y0:b,y1:b+h};}
+    if(!el._raf)el._raf=requestAnimationFrame(()=>{el._raf=0;multiChart(el,el._zc.cfg);});};
+  const scaleAt=(f,sx,sy)=>{const D=el._zc.dom;const mx=D.x0+(sx-m.l)/pw*(D.x1-D.x0),my=D.y0+(H-m.b-sy)/ph*(D.y1-D.y0);const w=(D.x1-D.x0)/f,h=(D.y1-D.y0)/f;
+    apply({x0:mx-(sx-m.l)/pw*w,x1:mx-(sx-m.l)/pw*w+w,y0:my-(H-m.b-sy)/ph*h,y1:my-(H-m.b-sy)/ph*h+h});};
+  ctl.querySelectorAll('[data-z]').forEach(b=>b.onclick=e=>{e.stopPropagation();const z=b.dataset.z;if(z==='reset'){delete ZOOM[cfg.zoom];multiChart(el,el._zc.cfg);return;}scaleAt(z==='in'?1.7:1/1.7,m.l+pw/2,m.t+ph/2);});
+  if(el._zb)return;el._zb=1;
+  const loc=t=>{const r=el.getBoundingClientRect();return {x:t.clientX-r.left,y:t.clientY-r.top};};
+  let G=null,lastTap=0;
+  el.addEventListener('touchstart',e=>{if(e.touches.length===2){const a=loc(e.touches[0]),b=loc(e.touches[1]);const Z=el._zc;const D=Z.dom;const pw=Z.W-Z.m.l-Z.m.r,ph=Z.H-Z.m.t-Z.m.b;
+      const mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2};G={d0:Math.hypot(a.x-b.x,a.y-b.y)||1,dx0:Math.abs(a.x-b.x),dy0:Math.abs(a.y-b.y),D:{...D},mx:D.x0+(mid.x-Z.m.l)/pw*(D.x1-D.x0),my:D.y0+(Z.H-Z.m.b-mid.y)/ph*(D.y1-D.y0)};el._pinch=true;e.preventDefault();}
+    else if(e.touches.length===1){const now=Date.now();if(now-lastTap<300&&ZOOM[el._zc.cfg.zoom]){delete ZOOM[el._zc.cfg.zoom];multiChart(el,el._zc.cfg);lastTap=0;e.preventDefault();return;}lastTap=now;}},{passive:false});
+  el.addEventListener('touchmove',e=>{if(!G||e.touches.length<2)return;e.preventDefault();const Z=el._zc;const a=loc(e.touches[0]),b=loc(e.touches[1]);const pw=Z.W-Z.m.l-Z.m.r,ph=Z.H-Z.m.t-Z.m.b;
+    const f=Math.max(.2,(Math.hypot(a.x-b.x,a.y-b.y)||1)/G.d0);const mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+    const w=(G.D.x1-G.D.x0)/f,h=(G.D.y1-G.D.y0)/f;const x0=G.mx-(mid.x-Z.m.l)/pw*w,y0=G.my-(Z.H-Z.m.b-mid.y)/ph*h;apply({x0,x1:x0+w,y0,y1:y0+h});},{passive:false});
+  const end=e=>{if(G&&e.touches.length<2){G=null;setTimeout(()=>{el._pinch=false;},50);}};
+  el.addEventListener('touchend',end);el.addEventListener('touchcancel',end);
+  el.addEventListener('gesturestart',e=>e.preventDefault());el.addEventListener('gesturechange',e=>e.preventDefault());
+  el.addEventListener('wheel',e=>{if(!e.ctrlKey)return;e.preventDefault();const p=loc(e);scaleAt(Math.exp(-e.deltaY*0.01),p.x,p.y);},{passive:false});
+  let drag=null;
+  el.addEventListener('pointerdown',e=>{if(e.pointerType!=='mouse'||!ZOOM[el._zc.cfg.zoom]||e.target.closest('.zoomctl'))return;drag={x:e.clientX,y:e.clientY,D:{...el._zc.dom}};});
+  window.addEventListener('pointermove',e=>{if(!drag)return;const Z=el._zc;const pw=Z.W-Z.m.l-Z.m.r,ph=Z.H-Z.m.t-Z.m.b;const dx=(e.clientX-drag.x)/pw*(drag.D.x1-drag.D.x0),dy=(e.clientY-drag.y)/ph*(drag.D.y1-drag.D.y0);apply({x0:drag.D.x0-dx,x1:drag.D.x1-dx,y0:drag.D.y0+dy,y1:drag.D.y1+dy});});
+  window.addEventListener('pointerup',()=>{drag=null;});
 }
 
 /* ---------- Vistas ---------- */
@@ -1309,7 +1350,7 @@ async function viewTerrain(){
   <section class="panel"><h2>Tus saltos sobre esta pared <span class="seg" role="group" aria-label="Qué salto dibujar">${[['worst','Peor salto'],['avg','Media'],['best','Mejor salto'],['all','Todos']].map(([k,l])=>`<button type="button" data-ts="${k}" aria-pressed="${(S.tShow||'worst')===k}">${l}</button>`).join('')}</span></h2><div id="tOneBox"></div><div id="tShowInfo"></div>
     <div class="modebar suitbar"><span class="label">Traje</span> <span class="seg" role="group" aria-label="Traje">${suitList().map(x=>`<button type="button" data-tsu="${esc(x)}" aria-pressed="${S.suit===x}"><span class="dot" style="background:${suitColor(x)}"></span>${esc(x)}</button>`).join('')}<button type="button" data-tsu="" aria-pressed="${!S.suit}">Los dos, por separado</button></span></div>
     <div id="tSummary"></div><div id="tWallCmp"></div>
-    <div class="chartbox" id="tChart">${T.length>=2?'<p class="muted">Cargando trayectorias…</p>':'<p class="muted">Mete al menos dos puntos para ver la comparación.</p>'}</div>
+    <div class="chartbox" id="tChart">${T.length>=2?'<p class="muted">Cargando trayectorias…</p>':'<p class="muted">Mete al menos dos puntos para ver la comparación.</p>'}</div><p class="zhint">Pellizca con dos dedos para ampliar y moverte · doble toque para verla entera.</p>
     <div class="readout" id="tRead"></div>
     <div id="tTiles"></div></section>
   <div class="two terr">
@@ -1447,7 +1488,7 @@ async function viewTerrain(){
   function margHtml(lbl,pk,c,n,color){if(!c||c.min==null)return `<p class="note">${esc(lbl)}: sin datos suficientes.</p>`;return `<div class="marg ${c.min<0?'neg':c.min<50?'lowm':'okm'}" style="${multi?`border-left-color:${color}`:''}"><span>${multi?`<span class="dot" style="background:${color}"></span>`:''}${esc(lbl.charAt(0).toUpperCase()+lbl.slice(1))}${pk?`: <a href="#s-${pk.j.id}">#${pk.j._n} ${esc(pk.j.exitName||'Sin nombre')}</a> · ${fDate(pk.j.exitTime)}`:n?` (${n} saltos)`:''}</span><span>Margen ${H?'horizontal':'vertical'} mínimo <b>${fmt(c.min)} m</b> ${H?'al caer':'a'} ${fmt(c.at)} m${c.min<0?' · chocarías':''}</span></div>`;}
   {const info=$('#tShowInfo');if(info){info.innerHTML=(show==='all'?`<div class="gchips">${infos.join('')}</div>`:infos.join(''))+addInfos.join('');}}
   const gapFn=(v,y)=>{if(!H){const td=terrainAt(T,v);if(td==null)return null;return {x1:v,y1:y,x2:v,y2:-td,m:td+y};}const wx=wallXAt(T,-y);if(wx==null||-y<T[0][1]-1e-9)return null;return {x1:v,y1:y,x2:wx,y2:y,m:v-wx};};
-  const draw=()=>multiChart($('#tChart'),{series,gapFn,ground:{xs:T.map(p=>p[0]),ys:T.map(p=>-p[1])},walls:addW.map(w=>({xs:w.T.map(p=>p[0]),ys:w.T.map(p=>-p[1]),color:w.color})),xTitle:'distancia horizontal desde la salida (m)',yTitle:'metros por debajo de la salida',h:400,yMaxZero:true,label:'Saltos sobre el perfil del suelo',
+  const draw=()=>multiChart($('#tChart'),{zoom:'wall:'+((saved&&saved.id)||'nueva'),series,gapFn,ground:{xs:T.map(p=>p[0]),ys:T.map(p=>-p[1])},walls:addW.map(w=>({xs:w.T.map(p=>p[0]),ys:w.T.map(p=>-p[1]),color:w.color})),xTitle:'distancia horizontal desde la salida (m)',yTitle:'metros por debajo de la salida',h:400,yMaxZero:true,label:'Saltos sobre el perfil del suelo',
     onHover:(v)=>{const r=$('#tRead');if(!r)return;if(v==null){r.innerHTML='';return;}const td=terrainAt(T,v);const ds=ok.map(q=>dropAt(q.P,v)).filter(x=>x!=null);
       r.innerHTML=`<span>a <b>${fmt(v)} m</b></span><span style="color:var(--ground-line)">${addW.length?esc(mainName):'pared'} <b>${td==null?'—':fmt(td)+' m'}</b></span>${addW.map(w=>{const t2=terrainAt(w.T,v);return `<span style="color:${w.color}">${esc(w.name)} <b>${t2==null?'—':fmt(t2)+' m'}</b></span>`;}).join('')}${ds.length?`<span>tu media <b>${fmt(ds.reduce((a,b)=>a+b,0)/ds.length)} m</b></span><span style="color:var(--danger)">peor <b>${fmt(Math.max(...ds))} m</b></span>${td!=null?`<span>margen peor <b>${fmt(td-Math.max(...ds))} m</b></span>`:''}`:''}`;}});
   draw();S.redraw=draw;
